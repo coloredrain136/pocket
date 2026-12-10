@@ -1,4 +1,4 @@
-// Pocket — widget feed (pocket-1). Read-only. pocket.js (Scriptable) calls this.
+// Pocket — widget feed (pocket-1; pocket-24 reads Ledger). Read-only. pocket.js (Scriptable) calls this.
 //
 //   GET /api/widget        header x-pocket-key: <POCKET_KEY>   (or ?key=)
 //

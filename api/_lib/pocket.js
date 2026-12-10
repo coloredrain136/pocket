@@ -1,7 +1,7 @@
 // Pocket — shared server helpers (pocket-1). Files under api/_lib are not routes.
 const crypto = require('crypto');
 
-const VERSION = 'pocket-1';
+const VERSION = 'pocket-24'; // pocket-24: bills, subs and payments come from Ledger (ledger_*), not pocket_items
 const TZ = process.env.POCKET_TZ || 'America/Detroit';
 const SHOW_DAYS = 14;    // a bill shows once its pay-on date is this close
 const EARLY_DAYS = 10;   // a payment this many days before a pay-on date counts for that cycle
@@ -94,17 +94,24 @@ function bills(items, payments, today) {
 /* ---------- Subs (autopay; drop off once the charge date passes) ---------- */
 function subs(items, today) {
   const list = items.filter((i) => i.active && i.kind === 'sub');
-  const total = list.reduce((s, i) => s + up(i.amount), 0);
+  const total = list.filter((i) => !i.decide).reduce((s, i) => s + up(i.cycle === 'yearly' ? i.amount / 12 : i.amount), 0);
   const next = list.filter((i) => i.due_day).map((i) => {
     const first = monthOf(i.starts_on || today);
     let c = monthOf(today); if (c < first) c = first;
-    let d = onDay(c, i.due_day);
-    if (d < today) d = onDay(addMonths(c, 1), i.due_day);
+    let d;
+    if (i.cycle === 'yearly' && i.month) { // pocket-24: yearly subs (Cloudflare)
+      const y = +today.slice(0, 4);
+      d = onDay(y + '-' + String(i.month).padStart(2, '0') + '-01', i.due_day);
+      if (d < today) d = onDay((y + 1) + '-' + String(i.month).padStart(2, '0') + '-01', i.due_day);
+    } else {
+      d = onDay(c, i.due_day);
+      if (d < today) d = onDay(addMonths(c, 1), i.due_day);
+    }
     const n = daysBetween(today, d);
     return { id: i.id, name: i.name, amount: Number(i.amount), show_amount: up(i.amount), date: d, in_days: n,
       when: n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : 'in ' + n + 'd' };
   }).sort((a, b) => a.in_days - b.in_days || (a.name < b.name ? -1 : 1));
-  return { total, count: list.length, next, no_fixed_day: list.filter((i) => !i.due_day).map((i) => i.name) };
+  return { total, count: list.filter((i) => !i.decide).length, next, no_fixed_day: list.filter((i) => !i.due_day).map((i) => i.name) };
 }
 
 /* ---------- Money (from Muse's 8 AM post) ---------- */
@@ -148,12 +155,33 @@ function sb() {
   };
 }
 
+// pocket-24 (Hub Rebuild step 8): Ledger owns the bills and subs. Its rows are turned into Pocket's item shape so the
+// widget math and the feed stay the same. pocket_items / pocket_payments are no longer read (kept, nothing deleted).
+function ledgerItems(bills, subs, cardBal) {
+  const out = [];
+  for (const b of bills || []) {
+    if (b.active === false || !b.due_day) continue;
+    const amount = b.dynamic === 'card_statement' ? (cardBal == null ? 0 : Math.abs(Number(cardBal))) : Number(b.amount || 0);
+    out.push({ id: b.id, name: b.name, kind: 'bill', amount, due_day: b.due_day, pay_day: b.method === 'manual' ? 1 : b.due_day,
+      starts_on: b.starts_on, active: true, sort: b.sort || 0 });
+  }
+  for (const x of subs || []) {
+    if (x.status === 'cancelled') continue;
+    out.push({ id: x.id, name: x.name, kind: 'sub', amount: Number(x.amount || 0), due_day: x.day, cycle: x.cycle, month: x.month, active: true, sort: x.sort || 0, decide: x.status === 'decide' });
+  }
+  return out;
+}
+
 async function loadAll(db) {
-  const [items, payments, snaps] = await Promise.all([
-    db.get('pocket_items?select=*&active=eq.true&order=sort.asc,name.asc'),
-    db.get('pocket_payments?select=item_id,cycle,paid_on,amount,source,ref&order=cycle.desc&limit=500'),
+  const [bills, subsRows, pays, cards, snaps] = await Promise.all([
+    db.get('ledger_bills?select=*&active=eq.true&order=sort.asc'),
+    db.get('ledger_subs?select=*&order=sort.asc'),
+    db.get('ledger_bill_payments?select=bill_id,cycle,paid_on,amount,source&order=cycle.desc&limit=500'),
+    db.get('ledger_balances?select=balance,as_of&acct=eq.card&order=as_of.desc&limit=1'),
     db.get('pocket_snapshot?select=*&order=day.desc&limit=1')
   ]);
+  const items = ledgerItems(bills, subsRows, cards[0] ? cards[0].balance : null);
+  const payments = pays.map((p) => ({ item_id: p.bill_id, cycle: p.cycle, paid_on: p.paid_on, amount: p.amount, source: p.source }));
   return { items, payments, snap: snaps[0] || null };
 }
 

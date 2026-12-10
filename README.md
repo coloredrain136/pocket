@@ -7,7 +7,7 @@ lives in iCloud Drive/Scriptable on the iPhone.
 ## Files
 | File | What it is |
 |---|---|
-| `api/widget.js` | `GET` feed for the widgets: bills with their state, subs, money. Header `x-pocket-key` |
+| `api/widget.js` | `GET` feed for the widgets: bills with their state, subs, money. Since pocket-24 bills, subs and payments come from Ledger (`ledger_*`). Header `x-pocket-key` |
 | `api/muse.js` | `POST` from Muse at 8:00 AM: balance, spent this week, paid bills. Header `x-pocket-muse-key` |
 | `api/paid.js` | `POST` from a widget tap: mark a bill paid by hand (or undo). Header `x-pocket-key` |
 | `api/_lib/pocket.js` | Shared helpers: bill cycles, subs, money, Supabase (not a route) |

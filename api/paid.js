@@ -1,4 +1,4 @@
-// Pocket — mark a bill paid by hand (pocket-1). The backup for when Muse misses one.
+// Pocket — mark a bill paid by hand (pocket-1; pocket-24: writes Ledger's ledger_bill_payments). The backup for when Muse misses one.
 //
 //   POST /api/paid        header x-pocket-key: <POCKET_KEY>
 //   body { item_id, cycle:'YYYY-MM' }               → marks it paid ("Paid · You")
@@ -18,18 +18,18 @@ module.exports = async (req, res) => {
   let b;
   try { b = P.body(req); } catch (e) { return res.status(400).json({ error: 'bad_body' }); }
   const id = String(b.item_id || ''), cycleM = String(b.cycle || '');
-  if (!/^[0-9a-f-]{36}$/i.test(id) || !/^\d{4}-\d{2}$/.test(cycleM)) return res.status(400).json({ error: 'bad_body' });
+  if (!/^[a-z0-9_-]{1,40}$/i.test(id) || !/^\d{4}-\d{2}$/.test(cycleM)) return res.status(400).json({ error: 'bad_body' });
   const cycle = cycleM + '-01';
 
   try {
-    const items = await db.get('pocket_items?select=id,kind,amount&id=eq.' + id);
-    if (!items.length || items[0].kind !== 'bill') return res.status(404).json({ error: 'not_found' });
+    const bills = await db.get('ledger_bills?select=id,amount&id=eq.' + encodeURIComponent(id));
+    if (!bills.length) return res.status(404).json({ error: 'not_found' });
     if (b.undo) {
-      await db.del('pocket_payments?item_id=eq.' + id + '&cycle=eq.' + cycle + '&source=eq.you');
+      await db.del('ledger_bill_payments?bill_id=eq.' + encodeURIComponent(id) + '&cycle=eq.' + cycle + '&source=eq.you');
       return res.status(200).json({ ok: true, state: 'unpaid' });
     }
-    const rows = await db.insert('pocket_payments?on_conflict=item_id,cycle', [{
-      item_id: id, cycle, paid_on: P.todayStr(), amount: items[0].amount, source: 'you'
+    const rows = await db.insert('ledger_bill_payments?on_conflict=bill_id,cycle', [{
+      bill_id: id, cycle, paid_on: P.todayStr(), amount: bills[0].amount, source: 'you'
     }], 'resolution=ignore-duplicates,return=representation');
     res.status(200).json({ ok: true, state: rows && rows.length ? 'paid' : 'already_paid' });
   } catch (e) {
